@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "A Better Solo, a LUNA Add On built with @uaudio/luna-builder-sdk",
+  "license": "MIT",
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",

@@ -108,7 +108,7 @@ function paint(c) {
 // Opening the Add On twice (a window and a browser panel) must not give two copies acting on
 // the same solos. The page with LUNA's lowest instance id is in charge; the others only watch.
 
-const ADD_ON_ID = 'com.example.solo_modes';
+const ADD_ON_ID = 'com.abu.a_better_solo'; // manifest.json id
 let leader = { mine: undefined, ids: () => [], ready: false };
 
 async function watchInstances() {

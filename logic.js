@@ -26,6 +26,8 @@ const MODES = [
   { id: 'sif', label: 'Solo in Front' },
 ];
 const DIM_DEFAULT = -20;
+// Session storage name. Kept from the first version (before the id changed) so modes and dims
+// already saved in sessions still apply.
 const STORE = 'com.example.solo_modes';
 const SETTLE_MS = 120; // let a solo click (touch, write, release) finish before reacting
 

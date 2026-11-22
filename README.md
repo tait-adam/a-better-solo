@@ -46,3 +46,8 @@ npx ua-builder install # link into LUNA's Add Ons folder
 
 `logic.js` holds the planning (pure functions over a routing snapshot) and the `SoloModes`
 controller; `main.js` is the window.
+
+## License
+
+MIT, see [LICENSE](LICENSE). `vendor/luna.global.js` is Universal Audio's LUNA Builder SDK
+bundle, under its own Apache 2.0 license.
