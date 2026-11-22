@@ -1,0 +1,27 @@
+{
+    "package_name": "A Better Solo",
+    "id": "com.example.solo_modes",
+    "title": "A Better Solo",
+    "version": "0.1.0",
+    "manufacturer": "Abu",
+    "description": "Changes how LUNA's own solo buttons work. Solo FX plays an effects bus wet only, fed by everything that reaches it, even through subs. Solo in Front dims the rest of the mix instead of muting it.",
+    "categories": [
+        "Mixing & Mastering"
+    ],
+    "sdk_version": "3.1.2",
+    "min_luna_version": "3.1.2",
+    "engines": [
+        "luna"
+    ],
+    "html": "index.html",
+    "target": "window",
+    "floating": true,
+    "show_with_session": true,
+    "width": 300,
+    "height": 230,
+    "targets": [
+        "window",
+        "browser"
+    ],
+    "icon": "icon.png"
+}

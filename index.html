@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>A Better Solo</title>
+  <style>
+    :root { color-scheme: dark; --accent: #F7C449; }
+    body { margin: 0; background: #151515; color: #ddd; font: 13px -apple-system, Helvetica, sans-serif; display: flex; flex-direction: column; gap: 12px; padding: 14px; box-sizing: border-box; height: 100vh; }
+    label { display: flex; align-items: center; gap: 10px; }
+    label span { width: 44px; color: #999; }
+    select { flex: 1; font: inherit; background: #2a2a2a; color: #ddd; border: 1px solid #444; border-radius: 6px; padding: 5px 8px; }
+    select:disabled { opacity: 0.4; }
+    #mode.active { border-color: var(--accent); color: var(--accent); }
+    .dimrow { display: flex; align-items: center; gap: 10px; }
+    .dimrow > span { width: 44px; color: #999; }
+    .dial { width: 56px; height: 56px; cursor: ns-resize; touch-action: none; outline: none; border-radius: 50%; }
+    .dial:focus-visible { box-shadow: 0 0 0 2px #555; }
+    .dial svg { display: block; }
+    .dial .track, .dial .fill { fill: none; stroke-width: 5; stroke-linecap: round; }
+    .dial .track { stroke: #333; }
+    .dial .fill { stroke: var(--accent); }
+    .dial .cap { fill: #2a2a2a; stroke: #444; }
+    .dial .pointer { stroke: #eee; stroke-width: 3; stroke-linecap: round; }
+    .dial.disabled { opacity: 0.35; cursor: default; }
+    #dimval { font: 600 15px Menlo, monospace; color: var(--accent); min-width: 64px; }
+    .dial.disabled + #dimval { color: #666; }
+    #state { color: #bbb; line-height: 1.4; min-height: 2.8em; }
+    #putback { align-self: flex-start; font: inherit; background: var(--accent); color: #000; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+    #session { margin-top: auto; color: #666; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <label><span>Solo</span>
+    <select id="mode" disabled>
+      <option value="normal">Normal</option>
+      <option value="solo_fx">Solo FX</option>
+      <option value="sif">Solo in Front</option>
+    </select>
+  </label>
+  <div class="dimrow">
+    <span>Dim</span>
+    <div id="dial" class="dial disabled" role="slider" tabindex="0" aria-label="Dim" aria-valuemin="-60" aria-valuemax="0"
+         title="Drag up or down (Shift for fine), scroll, or use the arrow keys. Double-click for −20 dB.">
+      <svg viewBox="0 0 64 64" width="56" height="56">
+        <path class="track" d="" />
+        <path class="fill" d="" />
+        <circle class="cap" cx="32" cy="32" r="19" />
+        <line class="pointer" x1="32" y1="32" x2="32" y2="17" />
+      </svg>
+    </div>
+    <div id="dimval">−20 dB</div>
+  </div>
+  <div id="state"></div>
+  <button id="putback" hidden>Put back</button>
+  <div id="session">connecting...</div>
+  <script src="vendor/luna.global.js"></script>
+  <script src="logic.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
