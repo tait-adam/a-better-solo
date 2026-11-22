@@ -4,6 +4,21 @@ A LUNA Add On that changes how LUNA's own solo buttons work. Open it from
 **Add Ons > Windows > A Better Solo** (it can also move into the browser panel) and pick a mode.
 It only acts while its window is open.
 
+## Install
+
+**From LUNA:** paste `https://github.com/tait-adam/a-better-solo` into **IMPORT URL** in LUNA's Add On
+showcase. LUNA installs the latest release.
+
+**From a download:** get `a-better-solo.lunaaddon` from the
+[latest release](https://github.com/tait-adam/a-better-solo/releases/latest) and double-click it. LUNA
+opens it and installs it.
+
+It then appears under **Add Ons > Windows > A Better Solo**.
+
+**From source:** clone this repo, then `npm install` and `npx ua-builder install`.
+
+## Modes
+
 | Mode | What a solo does |
 |------|------------------|
 | **Normal** | LUNA's own solo. The Add On does nothing. |
