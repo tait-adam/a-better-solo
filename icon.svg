@@ -1,34 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <!-- Solo Modes: one channel in front (gold), the rest of the mix dimmed, under a solo button. -->
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2B2B2D"/>
-      <stop offset="1" stop-color="#141415"/>
-    </linearGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFD873"/>
-      <stop offset="1" stop-color="#E9A92A"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="512" cy="600" r="360" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#F7C449" stop-opacity="0.22"/>
-      <stop offset="1" stop-color="#F7C449" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#bg)"/>
-  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#glow)"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="#1D1D1F"/>
 
   <!-- the dimmed mix -->
-  <g fill="#5A5A5F" opacity="0.55">
+  <g fill="#3A3A3E">
     <rect x="164" y="620" width="96" height="244" rx="28"/>
     <rect x="300" y="540" width="96" height="324" rx="28"/>
     <rect x="628" y="580" width="96" height="284" rx="28"/>
     <rect x="764" y="660" width="96" height="204" rx="28"/>
   </g>
   <!-- the channel in front -->
-  <rect x="446" y="420" width="132" height="444" rx="36" fill="url(#gold)"/>
+  <rect x="446" y="420" width="132" height="444" rx="36" fill="#F7C449"/>
 
   <!-- the solo button -->
-  <rect x="352" y="128" width="320" height="212" rx="56" fill="url(#gold)"/>
+  <rect x="352" y="128" width="320" height="212" rx="56" fill="#F7C449"/>
   <path d="M 560 190 C 548 174 530 166 510 166 C 482 166 462 182 462 204 C 462 256 562 228 562 276 C 562 298 540 310 512 310 C 488 310 468 300 456 284"
         fill="none" stroke="#1A1A1B" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

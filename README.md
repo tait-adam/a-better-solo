@@ -4,6 +4,9 @@ A LUNA Add On that changes how LUNA's own solo buttons work. Open it from
 **Add Ons > Windows > A Better Solo** (it can also move into the browser panel) and pick a mode.
 It only acts while its window is open.
 
+<img src="screenshots/solo-fx.png" width="300" alt="A Better Solo in Solo FX mode: VERB soloed, playing wet only, with the dry Guitar and DRUM KIT outputs off">
+<img src="screenshots/solo-in-front.png" width="300" alt="A Better Solo in Solo in Front mode: the Dim dial at −20 dB, three channels dimmed">
+
 ## Install
 
 **From LUNA:** paste `https://github.com/tait-adam/a-better-solo` into **IMPORT URL** in LUNA's Add On
