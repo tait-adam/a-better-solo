@@ -28,26 +28,26 @@ function mix(soloed = [], extra = []) {
 const ids = (plan) => ({ safe: plan.safe.sort(), cut: plan.cut.map((c) => `${c.id}>${c.busUids.join('+')}`).sort(), trims: plan.trims.map((t) => `${t.id}${t.db === null ? 'off' : t.db}`).sort() });
 
 describe('Solo FX plan', () => {
-  it('feeds a soloed reverb from sources behind a sub, wet only', () => {
-    expect(ids(logic.planSoloFx(mix(['VERB'])))).toEqual({
-      safe: ['DK', 'Guitar', 'HH', 'KICK', 'SNR'],
-      cut: ['DK>M', 'Guitar>M'], // the sub's dry and the guitar's dry; KICK -> DK stays
-      trims: [],
-    });
+  it('protects and cuts only the sub that sends to a soloed reverb', () => {
+    expect(ids(logic.planSoloFx(mix(['VERB'])))).toEqual({ safe: ['DK'], cut: ['DK>M'], trims: [] });
   });
 
-  it('follows any depth of subs', () => {
-    const snap = mix(['VERB']).map((c) => (c.id === 'KICK' ? { ...c, mains: ['KSUB'] } : c));
-    snap.splice(0, 0, ch('KSUB', { kind: 'bus', mains: ['DK'] }));
-    expect(ids(logic.planSoloFx(snap)).safe).toContain('KICK');
-    expect(ids(logic.planSoloFx(snap)).cut).toEqual(['DK>M', 'Guitar>M']);
+  it('drops solo safe but keeps dry off when a member is soloed too, at any depth', () => {
+    const snap = (...soloed) => [ch('KICK1', { mains: ['KSUB'] }), ch('KSUB', { kind: 'bus', mains: ['DK'] }), ...mix()]
+      .map((c) => ({ ...c, soloed: soloed.includes(c.id) }));
+    for (const member of ['SNR', 'KSUB', 'KICK1']) {
+      expect(ids(logic.planSoloFx(snap('VERB', member)))).toEqual({ safe: [], cut: ['DK>M'], trims: [] });
+    }
+    expect(ids(logic.planSoloFx(snap('VERB')))).toEqual({ safe: ['DK'], cut: ['DK>M'], trims: [] });
   });
 
-  it('keeps a soloed track dry alongside a soloed reverb', () => {
-    const snap = mix(['Vocal', 'VERB']).map((c) => (c.id === 'Vocal' ? { ...c, sends: ['VERB'] } : c));
-    const plan = ids(logic.planSoloFx(snap));
-    expect(plan.cut).toEqual(['DK>M', 'Guitar>M']); // vocal dry stays
-    expect(plan.safe).not.toContain('Vocal');
+  it('leaves the sub to LUNA when the other solo does not go through it', () => {
+    expect(logic.isEmpty(logic.planSoloFx(mix(['VERB', 'Vocal'])))).toBe(true);
+    expect(logic.isEmpty(logic.planSoloFx(mix(['VERB', 'Guitar'])))).toBe(true);
+  });
+
+  it('plays a sub the user soloed as well', () => {
+    expect(logic.isEmpty(logic.planSoloFx(mix(['VERB', 'DK'])))).toBe(true);
   });
 
   it('does nothing when no FX bus is soloed', () => {
@@ -55,9 +55,16 @@ describe('Solo FX plan', () => {
     expect(logic.isEmpty(logic.planSoloFx(mix(['DK'])))).toBe(true); // a sub is not an FX bus
   });
 
-  it('leaves channels the user already made solo safe alone', () => {
+  it('cuts a sub the user already made solo safe, without claiming the flag', () => {
     const snap = mix(['VERB']).map((c) => (c.id === 'DK' ? { ...c, soloSafe: true } : c));
-    expect(ids(logic.planSoloFx(snap)).safe).toEqual(['Guitar', 'HH', 'KICK', 'SNR']);
+    expect(ids(logic.planSoloFx(snap))).toEqual({ safe: [], cut: ['DK>M'], trims: [] });
+  });
+
+  it('says wet only when direct senders are all there is', () => {
+    const snap = mix(['VERB']).filter((c) => c.id !== 'DK');
+    const plan = logic.planSoloFx(snap);
+    expect(logic.isEmpty(plan)).toBe(true);
+    expect(logic.describe(snap, 'solo_fx', plan)).toBe('VERB wet only');
   });
 });
 
@@ -111,7 +118,7 @@ async function connected() {
   const chans = ['/sessions/abc/tracks/KICK', '/sessions/abc/tracks/Guitar', '/sessions/abc/tracks/Vocal', '/sessions/abc/buses/DK', '/sessions/abc/buses/VERB'];
   for (const p of chans) {
     engine.addControl(`${p}/controls/solo_safe`, 'solo_safe', { discrete: true, value: 0, real: false, str: 'false', automatable: false });
-    engine.addControl(`${p}/controls/input_trim_left`, 'input_trim_left', { discrete: false, value: 0, real: 0, str: '0.0', automatable: false, normalized: 0.8 });
+    engine.addControl(`${p}/controls/input_trim_left`, 'input_trim_left', { discrete: false, value: 0, real: 0, str: '0.0', automatable: false, normalized: 0.7818182110786438 });
     engine.addControl(`${p}/controls/input_trim_link`, 'input_trim_link', { discrete: true, value: 1, real: true, str: 'true', automatable: false });
   }
   // Route: KICK -> DK -> master, DK and Guitar send to VERB, the rest -> master.
@@ -152,14 +159,15 @@ describe('apply and restore (mock)', () => {
     await engine.settled();
     const plan = logic.planSoloFx(logic.snapshot(session));
     const before = engine.transactions.length;
-    const ledger = await logic.apply(session, plan, 'Solo FX');
+    const ledger = logic.ledgerFor(session, plan);
+    await logic.apply(session, plan, 'Solo FX', ledger);
     await engine.settled();
     expect(engine.transactions.slice(before)).toEqual(['begin', 'commit']);
     expect(ctlOf(bus('DK'), 'solo_safe').on).toBe(true);
-    expect(ctlOf(track('KICK'), 'solo_safe').on).toBe(true);
+    expect(ctlOf(track('KICK'), 'solo_safe').on).toBe(false);
     expect(mains(bus('DK'))).toEqual([]);
-    expect(mains(track('Guitar'))).toEqual([]);
-    expect(mains(track('KICK'))).toEqual(['DRUM KIT']); // inside the feed network: untouched
+    expect(mains(track('Guitar'))).toHaveLength(1);
+    expect(mains(track('KICK'))).toEqual(['DRUM KIT']);
 
     await logic.restore(session, ledger); // the mock has no undo_uid: restores by writing back
     await engine.settled();
@@ -174,7 +182,8 @@ describe('apply and restore (mock)', () => {
     await engine.settled();
     const gains = AddOnLogic.channels(session).map((c) => c.gain.normalized.value);
     const plan = logic.planSif(logic.snapshot(session), -20);
-    const ledger = await logic.apply(session, plan, 'Solo in Front');
+    const ledger = logic.ledgerFor(session, plan);
+    await logic.apply(session, plan, 'Solo in Front', ledger);
     await engine.settled();
     expect(num(ctlOf(track('Guitar'), 'input_trim_left').real.value)).toBe(-20);
     expect(num(ctlOf(track('Vocal'), 'input_trim_left').real.value)).toBe(0);
@@ -182,7 +191,7 @@ describe('apply and restore (mock)', () => {
 
     await logic.restore(session, ledger);
     await engine.settled();
-    expect(ctlOf(track('Guitar'), 'input_trim_left').normalized.value).toBe(0.8);
+    expect(ctlOf(track('Guitar'), 'input_trim_left').normalized.value).toBeCloseTo(0.7818182110786438);
     expect(ctlOf(track('Guitar'), 'solo_safe').on).toBe(false);
   });
 
@@ -303,5 +312,163 @@ describe('safety', () => {
     expect(logic.isLeader(undefined, ['7'])).toBe(false); // a browser preview while LUNA has it open
     expect(logic.isLeader(undefined, [])).toBe(true);
     expect(logic.isLeader('7', [])).toBe(true); // an older LUNA without the list
+  });
+});
+
+describe('beta feedback', () => {
+  const S = '/sessions/abc';
+  it('a sub that refuses the cut plays no dry and leaves nothing behind', async () => {
+    const { engine, session, bus, track } = await connected();
+    const c = new SoloModes(session);
+    await c.start();
+    await c.setMode('solo_fx');
+    bus('DK').main.unassign = async () => {
+      throw new Error('refused');
+    };
+    await ctlOf(bus('VERB'), 'solo').real.set(true);
+    await engine.settled();
+    await c.schedule();
+    await engine.settled();
+    expect(c.status).toMatch(/refused: DRUM KIT/);
+    expect(ctlOf(bus('DK'), 'solo_safe').on).toBe(false); // dry not cut, so not solo safe
+    await c.setMode('normal');
+    await engine.settled();
+    for (const ch of logic.channels(session)) expect(ctlOf(ch, 'solo_safe')?.on ?? false).toBe(false);
+    expect(mains(track('Guitar'))).toHaveLength(1);
+    expect(c.read('state', 'ledger')).toBeUndefined();
+    await c.stop();
+  });
+
+  it('dims mono tracks, whose trim LUNA calls input_trim_mono, and restores them', async () => {
+    const { engine, session, track } = await connected();
+    engine.removeNode(`${S}/tracks/Guitar/controls/input_trim_left`);
+    engine.removeNode(`${S}/tracks/Guitar/controls/input_trim_link`);
+    engine.addControl(`${S}/tracks/Guitar/controls/input_trim_mono`, 'input_trim_mono', { discrete: false, value: 0, real: 0, str: '0.0', automatable: false, normalized: 0.7818182110786438 });
+    const luna = await Luna.connect({ port_: engine.port() });
+    const s = await luna.session();
+    await s.ready();
+    await logic.load(s);
+    await ctlOf(s.tracks.byId('Vocal'), 'solo').real.set(true);
+    await engine.settled();
+    const plan = logic.planSif(logic.snapshot(s), -20);
+    const ledger = logic.ledgerFor(s, plan);
+    await logic.apply(s, plan, 'Solo in Front', ledger);
+    await engine.settled();
+    const trim = ctlOf(s.tracks.byId('Guitar'), 'input_trim_mono');
+    expect(num(trim.real.value)).toBe(-20);
+    await logic.restore(s, ledger);
+    expect(trim.normalized.value).toBeCloseTo(0.7818182110786438);
+  });
+
+  it('reads routing before its handles arrive, and never goes solo safe without cutting dry', async () => {
+    const { session, bus } = await connected();
+    const fake = bus('DK').main;
+    Object.defineProperty(fake, 'destinations', { value: { value: [] } });
+    await ctlOf(bus('VERB'), 'solo').real.set(true);
+    const plan = logic.planSoloFx(logic.snapshot(session));
+    expect(plan.cut.map((c) => c.id)).toContain('DK');
+    expect(await logic.apply(session, plan, 'Solo FX')).toMatchObject({ refused: ['DK'] });
+    expect(ctlOf(bus('DK'), 'solo_safe').on).toBe(false);
+  });
+
+  it('never removes a hardware output, which could not be put back', () => {
+    const snap = mix(['VERB']).map((c) => (c.id === 'DK' ? { ...c, mains: ['out12'] } : c));
+    expect(logic.isEmpty(logic.planSoloFx(snap))).toBe(true);
+  });
+
+  it('keeps dimming when the dim or the solos change during Solo in Front', async () => {
+    const { engine, session, track } = await connected();
+    const c = new SoloModes(session);
+    await c.start();
+    await c.setMode('sif');
+    await ctlOf(track('Vocal'), 'solo').real.set(true);
+    await engine.settled();
+    await c.schedule();
+    await c.setDim(-30);
+    await engine.settled();
+    expect(num(ctlOf(track('Guitar'), 'input_trim_left').real.value)).toBeCloseTo(-30);
+    expect(c.status).toMatch(/dimmed/);
+    expect(c.applied.plan.trims.length).toBeGreaterThan(0);
+    await c.setMode('normal');
+    await engine.settled();
+    expect(ctlOf(track('Guitar'), 'input_trim_left').normalized.value).toBeCloseTo(0.7818182110786438);
+    await c.stop();
+  });
+
+  it('does not touch the cut output when a member is soloed too, and restores it all at the end', async () => {
+    const { engine, session, bus, track } = await connected();
+    const c = new SoloModes(session);
+    await c.start();
+    await c.setMode('solo_fx');
+    const solo = async (ch, v) => {
+      await ctlOf(ch, 'solo').real.set(v);
+      await engine.settled();
+      await c.schedule();
+      await engine.settled();
+    };
+    await solo(bus('VERB'), true);
+    expect(ctlOf(bus('DK'), 'solo_safe').on).toBe(true);
+    const before = engine.requests.length;
+    await solo(track('KICK'), true);
+    expect(engine.requests.slice(before).some((r) => /output_assignment/.test(r.path))).toBe(false);
+    expect(mains(bus('DK'))).toEqual([]);
+    expect(ctlOf(bus('DK'), 'solo_safe').on).toBe(false);
+    await solo(track('KICK'), false);
+    expect(ctlOf(bus('DK'), 'solo_safe').on).toBe(true);
+    await solo(bus('VERB'), false);
+    expect(mains(bus('DK'))).toHaveLength(1);
+    expect(ctlOf(bus('DK'), 'solo_safe').on).toBe(false);
+    expect(c.read('state', 'ledger')).toBeUndefined();
+    await c.stop();
+  });
+
+  it('switches modes mid-solo without losing the originals', async () => {
+    const { engine, session, bus, track } = await connected();
+    const c = new SoloModes(session);
+    await c.start();
+    await c.setMode('sif');
+    await ctlOf(bus('VERB'), 'solo').real.set(true);
+    await engine.settled();
+    await c.schedule();
+    expect(num(ctlOf(track('Guitar'), 'input_trim_left').real.value)).toBeCloseTo(-20);
+    await c.setMode('solo_fx');
+    expect(ctlOf(track('Guitar'), 'input_trim_left').normalized.value).toBeCloseTo(0.7818182110786438);
+    expect(ctlOf(track('Vocal'), 'solo_safe').on).toBe(false);
+    expect(mains(bus('DK'))).toEqual([]);
+    await c.setMode('sif');
+    expect(mains(bus('DK'))).toHaveLength(1);
+    await c.setMode('normal');
+    await engine.settled();
+    for (const ch of logic.channels(session)) expect(ctlOf(ch, 'solo_safe')?.on ?? false).toBe(false);
+    expect(ctlOf(bus('DK'), 'input_trim_left').normalized.value).toBeCloseTo(0.7818182110786438);
+    await c.stop();
+  });
+
+  it('counts only the channels that were dimmed', () => {
+    const snap = mix(['Vocal']);
+    expect(logic.describe(snap, 'sif', logic.planSif(snap, -20))).toBe('3 channels dimmed');
+    expect(logic.describe(snap, 'sif', logic.planSif(snap, -20), ['Bass'])).toBe('2 channels dimmed');
+  });
+
+  it('offsets each side of an unlinked trim from its own value, also when the dim changes', async () => {
+    const { engine, session, track } = await connected();
+    const S2 = `${S}/tracks/Guitar/controls`;
+    engine.addControl(`${S2}/input_trim_right`, 'input_trim_right', { discrete: false, value: 0, real: -6, str: '-6.0', automatable: false, normalized: 0.65 });
+    engine.setValue(`${S2}/input_trim_link`, 'real_value', false);
+    engine.setValue(`${S2}/input_trim_left`, 'real_value', -3);
+    await engine.settled();
+    const c = new SoloModes(session);
+    await c.start();
+    await c.setMode('sif');
+    await ctlOf(track('Vocal'), 'solo').real.set(true);
+    await engine.settled();
+    await c.schedule();
+    const side = (x) => num(ctlOf(track('Guitar'), `input_trim_${x}`).real.value);
+    expect([side('left'), side('right')]).toEqual([-23, -26]);
+    await c.setDim(-30);
+    expect([side('left'), side('right')]).toEqual([-33, -36]);
+    await c.setMode('normal');
+    expect(ctlOf(track('Guitar'), 'input_trim_right').normalized.value).toBeCloseTo(0.65);
+    await c.stop();
   });
 });

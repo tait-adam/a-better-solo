@@ -3,10 +3,9 @@
 // The Add On never adds solo buttons. It watches LUNA's own solos and, depending on the mode,
 // changes a few things for as long as the solo lasts:
 //
-//   Solo FX        A soloed FX bus (a bus that something sends to) plays wet only, fed by every
-//                  channel upstream of it, however deep. Feeders are made solo safe so LUNA does
-//                  not mute them, and the main outputs that would carry their dry signal out of
-//                  the feed network are unassigned. Sends stay post-fader, so fader automation
+//   Solo FX        A soloed FX bus (a bus that something sends to) plays wet only. LUNA does this
+//                  for tracks that send to it directly; each sub that sends to it is made solo safe
+//                  and its main output set to none. Sends stay post-fader, so fader automation
 //                  still shapes the wet balance.
 //   Solo in Front  Everything outside the soloed paths is made solo safe and turned down on its
 //                  input trim by the Dim amount. Faders are never touched.
@@ -32,6 +31,17 @@ const STORE = 'com.example.solo_modes';
 const SETTLE_MS = 120; // let a solo click (touch, write, release) finish before reacting
 
 const ctl = (channel, type) => channel.controls.items.find((c) => c.controlType.value === type);
+
+/** A control's number. After a dB write the SDK's own copy is the FloatLiteral it sent, until LUNA pushes. */
+const num = (v) => Number(v !== null && typeof v === 'object' ? v.value : v);
+
+/** A channel's input trim controls: one on a mono channel, left (and right, unlinked) on a stereo one. */
+const trimControls = (channel) => {
+  const left = ctl(channel, 'input_trim_left');
+  if (!left) return [ctl(channel, 'input_trim_mono')].filter(Boolean);
+  const right = ctl(channel, 'input_trim_link')?.on === false ? ctl(channel, 'input_trim_right') : undefined;
+  return [left, right].filter(Boolean);
+};
 
 const AddOnLogic = {
   MODES,
@@ -87,6 +97,12 @@ const AddOnLogic = {
     return chans;
   },
 
+  /** Read back from LUNA what plans and ledgers are built on; our own copies can be stale after a write. */
+  async refresh(session) {
+    await Promise.all(AddOnLogic.channels(session).flatMap((c) =>
+      [ctl(c, 'solo'), ctl(c, 'solo_safe'), ...trimControls(c), c.main].filter(Boolean).map((n) => n.reload())));
+  },
+
   /** The routing and solo state as plain data. */
   snapshot(session) {
     return AddOnLogic.channels(session).map((c) => {
@@ -94,16 +110,18 @@ const AddOnLogic = {
       const kind = !isBus ? 'track' : c.isMaster ? 'master' : 'bus';
       const sends = c.outputs.items
         .filter((o) => o.isSend && o.assigned && (o.controls.items.length === 0 || !ctl(o, 'enabled') || ctl(o, 'enabled').on))
-        .flatMap((o) => o.destinations.value.map((d) => d.busUid).filter(Boolean));
-      const trim = ctl(c, 'input_trim_left');
+        .flatMap((o) => (o.assignments.value ?? []).map((a) => a.value).filter(Boolean));
+      const trim = trimControls(c)[0];
       return {
         id: c.id,
         name: c.name.value ?? c.id,
         kind,
         soloed: ctl(c, 'solo')?.on === true,
         soloSafe: ctl(c, 'solo_safe')?.on === true,
-        trimDb: trim ? Number(trim.real.value) : null,
-        mains: c.main.destinations.value.map((d) => d.busUid).filter(Boolean),
+        trimDb: trim ? num(trim.real.value) : null,
+        // The rows, not destinations: those fill in later, and a main that looks unrouted would be
+        // made solo safe without its dry being cut.
+        mains: (c.main.assignments.value ?? []).map((a) => a.value).filter(Boolean),
         sends,
       };
     });
@@ -141,27 +159,29 @@ const AddOnLogic = {
     return snap.filter((c) => c.kind === 'bus' && c.soloed && sentTo.has(c.id));
   },
 
-  /** What Solo FX changes: { safe: [id], cut: [{ id, busUids }], trims: [] }. */
+  /**
+   * What Solo FX changes: { safe: [id], cut: [{ id, busUids }], trims: [] }. Only subs that send
+   * to a soloed FX bus, never tracks:
+   *   Only FX buses soloed   every such sub is solo safe (LUNA would mute it) with output none.
+   *   Anything else as well  no solo safe: it holds the whole sub open, so soloing one member
+   *                          would not silence the rest. Such subs in the soloed channel's path
+   *                          get output none, and LUNA's own solo narrows what reaches them.
+   */
   planSoloFx(snap) {
     const plan = { safe: [], cut: [], trims: [] };
-    const fx = AddOnLogic.fxBuses(snap);
-    if (fx.length === 0) return plan;
-    const fxIds = new Set(fx.map((c) => c.id));
-    const byId = new Map(snap.map((c) => [c.id, c]));
-    // Every channel whose signal reaches a soloed FX bus, at any depth.
-    const feeders = AddOnLogic.walk(snap, fxIds, { back: true });
-    for (const id of fxIds) feeders.delete(id);
-    for (const id of [...feeders]) if (byId.get(id).kind === 'master') feeders.delete(id);
-    // A soloed track (or non-FX bus) plays as LUNA plays it: dry, through its own main path.
+    const fxIds = new Set(AddOnLogic.fxBuses(snap).map((c) => c.id));
+    const known = new Set(snap.map((c) => c.id));
     const others = snap.filter((c) => c.soloed && !fxIds.has(c.id) && c.kind !== 'master').map((c) => c.id);
-    const keep = new Set([...others, ...AddOnLogic.walk(snap, others, { sends: false })]);
-    const inside = new Set([...feeders, ...fxIds]);
-    for (const id of feeders) {
-      const c = byId.get(id);
-      if (!c.soloSafe && !c.soloed) plan.safe.push(id);
-      if (keep.has(id)) continue;
+    const path = AddOnLogic.walk(snap, others, { sends: false });
+    const subs = snap.filter((c) => c.kind === 'bus' && !c.soloed && c.sends.some((d) => fxIds.has(d))
+      && (others.length === 0 || path.has(c.id)));
+    const inside = new Set([...fxIds, ...subs.map((c) => c.id)]);
+    for (const c of subs) {
       const leaving = c.mains.filter((m) => !inside.has(m));
-      if (leaving.length) plan.cut.push({ id, busUids: leaving });
+      // A hardware output can't be put back once removed, so leave such a sub to LUNA's own solo.
+      if (leaving.some((m) => !known.has(m))) continue;
+      if (others.length === 0 && !c.soloSafe) plan.safe.push(c.id);
+      if (leaving.length) plan.cut.push({ id: c.id, busUids: leaving });
     }
     return plan;
   },
@@ -224,102 +244,168 @@ const AddOnLogic = {
   },
 
   /** One line for the window. */
-  describe(snap, mode, plan) {
+  describe(snap, mode, plan, refused = []) {
     const name = (id) => snap.find((c) => c.id === id)?.name ?? id;
     if (mode === 'normal') return "LUNA's normal solo";
-    if (AddOnLogic.isEmpty(plan)) return mode === 'solo_fx' ? 'Solo an FX bus to hear it wet' : 'Solo something to hear it in front';
+    if (mode === 'solo_fx' && AddOnLogic.fxBuses(snap).length === 0) return 'Solo an FX bus to hear it wet';
+    if (mode !== 'solo_fx' && AddOnLogic.isEmpty(plan)) return 'Solo something to hear it in front';
     if (mode === 'solo_fx') {
       const fx = AddOnLogic.fxBuses(snap).map((c) => c.name).join(', ');
-      const dry = plan.cut.map((c) => name(c.id)).join(', ');
+      const dry = plan.cut.filter((c) => !refused.includes(c.id)).map((c) => name(c.id)).join(', ');
       return `${fx} wet only` + (dry ? ` · dry off: ${dry}` : '');
     }
-    return `${plan.trims.length} channel${plan.trims.length === 1 ? '' : 's'} dimmed`;
+    const dimmed = plan.trims.filter((x) => !refused.includes(x.id)).length;
+    return `${dimmed} channel${dimmed === 1 ? '' : 's'} dimmed`;
   },
 
   // ---------------------------------------------------------------- engine actions
 
-  trimControl(channel) {
-    return ctl(channel, 'input_trim_left');
-  },
-
-  /** Write a trim in dB (null: fully off). Writes both sides when LUNA's trim link is off. */
-  async setTrim(channel, db) {
-    const linked = ctl(channel, 'input_trim_link')?.on !== false;
-    const sides = linked ? ['input_trim_left'] : ['input_trim_left', 'input_trim_right'];
-    for (const side of sides) {
-      const c = ctl(channel, side);
-      if (!c) continue;
+  /** Write a trim in dB (null: fully off). `rightOffset`: how far an unlinked right side sits from the left. */
+  async setTrim(channel, db, rightOffset = 0) {
+    for (const [i, c] of trimControls(channel).entries()) {
       if (db === null) await c.normalized.set(0);
-      else await c.real.set(Luna.float(db));
+      else await c.real.set(Luna.float(Math.min(12, db + (i === 1 ? rightOffset : 0))));
     }
   },
 
-  /**
-   * Apply a plan as one undo step and return the ledger that undoes it: the original value of
-   * everything changed.
-   */
-  async apply(session, plan, name) {
+  /** The original value of everything `plan` changes. `old`: a ledger already in effect, whose originals stand. */
+  ledgerFor(session, plan, old = null) {
     const byId = new Map(AddOnLogic.channels(session).map((c) => [c.id, c]));
-    const ledger = { safe: [], cut: [], trims: [] };
-    await session.transaction(`A Better Solo: ${name}`, async () => {
-      for (const id of plan.safe) {
-        const c = byId.get(id);
-        if (!c) continue;
-        await ctl(c, 'solo_safe').real.set(true);
-        ledger.safe.push(id);
-      }
-      for (const t of plan.trims) {
-        const c = byId.get(t.id);
-        if (!c) continue;
-        const left = ctl(c, 'input_trim_left');
-        const right = ctl(c, 'input_trim_right');
-        ledger.trims.push({ id: t.id, left: left?.normalized.value ?? null, right: right?.normalized.value ?? null });
-        await AddOnLogic.setTrim(c, t.db);
-      }
-      for (const cut of plan.cut) {
-        const c = byId.get(cut.id);
-        if (!c) continue;
-        const gone = [];
-        for (const d of [...c.main.destinations.value]) {
-          if (!cut.busUids.includes(d.busUid)) continue;
-          await c.main.unassign(d);
-          gone.push(d.busUid);
-        }
-        if (gone.length) ledger.cut.push({ id: cut.id, busUids: gone });
-      }
+    return {
+      safe: plan.safe.filter((id) => byId.has(id) && ctl(byId.get(id), 'solo_safe')),
+      cut: plan.cut.filter((c) => byId.has(c.id)).map((c) => ({ id: c.id, busUids: [...c.busUids] })),
+      trims: plan.trims.filter((x) => byId.has(x.id)).map((x) => {
+        const was = old?.trims.find((o) => o.id === x.id);
+        if (was) return was;
+        const [left, right] = trimControls(byId.get(x.id));
+        return { id: x.id, left: left?.normalized.value ?? null, right: right?.normalized.value ?? null, db: num(left?.real.value), rightDb: right ? num(right.real.value) : null };
+      }),
+    };
+  },
+
+  /** The snapshot as it would be without `ledger` in effect: what the next plan is made from. */
+  original(snap, ledger) {
+    if (!ledger) return snap;
+    const safe = new Set(ledger.safe);
+    return snap.map((c) => {
+      const cut = ledger.cut.find((x) => x.id === c.id);
+      const trim = ledger.trims.find((x) => x.id === c.id);
+      return {
+        ...c,
+        soloSafe: safe.has(c.id) ? false : c.soloSafe,
+        mains: cut ? [...new Set([...c.mains, ...cut.busUids])] : c.mains,
+        trimDb: trim && Number.isFinite(trim.db) ? trim.db : c.trimDb,
+      };
     });
-    return ledger;
+  },
+
+  /** What is in ledger `a` and not in `b`: what has to go back when `b` takes over from `a`. */
+  dropped(a, b) {
+    const without = (id, list) => !list.some((x) => x.id === id);
+    return {
+      safe: a.safe.filter((id) => !b.safe.includes(id)),
+      trims: a.trims.filter((x) => without(x.id, b.trims)),
+      cut: a.cut
+        .map((x) => ({ id: x.id, busUids: x.busUids.filter((u) => !b.cut.some((y) => y.id === x.id && y.busUids.includes(u))) }))
+        .filter((x) => x.busUids.length),
+    };
+  },
+
+  /** Both ledgers' entries, saved while one takes over from the other. */
+  union(a, b) {
+    const extra = AddOnLogic.dropped(a, b);
+    return { safe: [...b.safe, ...extra.safe], trims: [...b.trims, ...extra.trims], cut: [...b.cut, ...extra.cut] };
+  },
+
+  /**
+   * Apply a plan as one undo step. Each channel is dimmed or cut first and made solo safe only
+   * after that worked: a channel that refuses, and whatever feeds it, stays with LUNA's own solo,
+   * so a refusal can never leave it playing dry at full level. `old` is the ledger in effect: what
+   * the new plan no longer wants goes back afterwards, and what it still wants is never touched,
+   * so dry does not flash through. Returns { refused: [id], failed: [what did not go back] }.
+   */
+  async apply(session, plan, name, ledger = AddOnLogic.ledgerFor(session, plan), snap = AddOnLogic.snapshot(session), old = null) {
+    const byId = new Map(AddOnLogic.channels(session).map((c) => [c.id, c]));
+    const refused = new Set();
+    let failed = [];
+    const attempt = async (id, fn) => {
+      try {
+        await fn(byId.get(id));
+      } catch {
+        refused.add(id);
+      }
+    };
+    await session.transaction(`A Better Solo: ${name}`, async () => {
+      for (const cut of ledger.cut) {
+        await attempt(cut.id, async ({ main }) => {
+          const found = () => main.destinations.value.filter((d) => cut.busUids.includes(d.busUid));
+          const there = (main.assignments.value ?? []).filter((a) => cut.busUids.includes(a.value)).length;
+          if (there === 0) return; // already cut
+          await Luna.settle(() => found().length >= there, 'routing', { timeoutMs: 1500 });
+          for (const d of found()) await main.unassign(d);
+        });
+      }
+      for (const x of plan.trims) {
+        if (!byId.has(x.id)) continue;
+        const was = ledger.trims.find((o) => o.id === x.id);
+        const rightOffset = Number.isFinite(was?.rightDb) ? was.rightDb - was.db : 0;
+        await attempt(x.id, (c) => AddOnLogic.setTrim(c, x.db, rightOffset));
+      }
+      const left = new Set([...refused, ...AddOnLogic.walk(snap, refused, { back: true })]);
+      for (const id of ledger.safe) {
+        const safe = ctl(byId.get(id), 'solo_safe');
+        if (!left.has(id) && !safe.on) await attempt(id, () => safe.real.set(true));
+      }
+      if (old) failed = await AddOnLogic.restore(session, AddOnLogic.dropped(old, ledger));
+    });
+    return { refused: [...refused], failed };
   },
 
   /**
    * Write a ledger's original values back, as one undo step. Never presses Undo: an undo can
-   * take away the user's own edits (a plugin swap made while soloed), so the Add On only ever
-   * writes back what it changed, and only where it is still changed.
+   * take away the user's own edits. One refused write does not stop the rest. Returns what
+   * could not be put back. Reads
+   * each value back from LUNA first: our own copy can be stale.
    */
   async restore(session, ledger) {
     const byId = new Map(AddOnLogic.channels(session).map((c) => [c.id, c]));
+    const failed = [];
+    const attempt = async (id, fn) => {
+      const c = byId.get(id);
+      if (!c) return;
+      try {
+        await fn(c);
+      } catch (e) {
+        failed.push(`${c.name.value ?? id}: ${e.message}`);
+      }
+    };
     await session.transaction('A Better Solo: restore', async () => {
       for (const id of ledger.safe) {
-        const c = byId.get(id);
-        if (c && ctl(c, 'solo_safe')?.on) await ctl(c, 'solo_safe').real.set(false);
+        await attempt(id, async (c) => {
+          const safe = ctl(c, 'solo_safe');
+          if (!safe) return;
+          await safe.reload();
+          if (safe.on) await safe.real.set(false);
+        });
       }
-      for (const t of ledger.trims) {
-        const c = byId.get(t.id);
-        if (!c) continue;
-        const left = ctl(c, 'input_trim_left');
-        if (t.left !== null && left && left.normalized.value !== t.left) await left.normalized.set(t.left);
-        const right = ctl(c, 'input_trim_right');
-        if (t.right !== null && right && ctl(c, 'input_trim_link')?.on === false && right.normalized.value !== t.right) {
-          await right.normalized.set(t.right);
-        }
+      for (const x of ledger.trims) {
+        await attempt(x.id, async (c) => {
+          const was = [x.left, x.right];
+          for (const [i, trim] of trimControls(c).entries()) {
+            if (was[i] === null) continue;
+            await trim.reload();
+            if (Math.abs(trim.normalized.value - was[i]) > 1e-6) await trim.normalized.set(was[i]);
+          }
+        });
       }
       for (const cut of ledger.cut) {
-        const c = byId.get(cut.id);
-        if (!c) continue;
-        const have = new Set(c.main.destinations.value.map((d) => d.busUid));
-        for (const bus of cut.busUids) if (!have.has(bus) && byId.has(bus)) await c.main.assign(bus);
+        await attempt(cut.id, async (c) => {
+          const have = new Set((c.main.assignments.value ?? []).map((a) => a.value));
+          for (const bus of cut.busUids) if (!have.has(bus) && byId.has(bus)) await c.main.assign(bus);
+        });
       }
     });
+    return failed;
   },
 
   /** True while any change in `ledger` is still in the session (an Undo can bring one back). */
@@ -330,11 +416,11 @@ const AddOnLogic = {
     if (ledger.cut.some((cut) => {
       const c = byId.get(cut.id);
       if (!c) return false;
-      const have = new Set(c.main.destinations.value.map((d) => d.busUid));
+      const have = new Set((c.main.assignments.value ?? []).map((a) => a.value));
       return cut.busUids.some((b) => byId.has(b) && !have.has(b));
     })) return true;
     return ledger.trims.some((t) => {
-      const left = byId.get(t.id) && ctl(byId.get(t.id), 'input_trim_left');
+      const left = byId.get(t.id) && trimControls(byId.get(t.id))[0];
       return left && t.left !== null && Math.abs(left.normalized.value - t.left) > 1e-6;
     });
   },
@@ -367,6 +453,7 @@ class SoloModes {
     this.applied = null; // { key, ledger, snap, plan }
     this.lastLedger = null; // the last restored change, to notice an Undo bringing it back
     this.leftover = false;
+    this.failure = null; // { key, message }: this solo set was refused; not retried until it changes
     this.status = '';
     this.queue = Promise.resolve();
     this.busy = false;
@@ -385,8 +472,7 @@ class SoloModes {
     const leftover = this.read('state', 'ledger');
     await AddOnLogic.load(this.session);
     if (leftover) {
-      await AddOnLogic.restore(this.session, leftover).catch(() => {});
-      await this.write('state', 'ledger', null);
+      await this.restoreLedger(leftover);
     }
     this.watchChannels();
     this.releases.push(this.session.tracks.onChange(() => this.watchChannels()));
@@ -467,27 +553,60 @@ class SoloModes {
     let snap = AddOnLogic.snapshot(this.session);
     const key = AddOnLogic.soloKey(snap, this.mode, this.dimDb);
     if (this.applied?.key === key) return this.report(this.applied.snap, this.applied.plan);
-    if (this.applied) {
-      await AddOnLogic.restore(this.session, this.applied.ledger);
-      this.lastLedger = this.applied.ledger;
-      this.applied = null;
-      await this.write('state', 'ledger', null);
-    } else if (this.leftover) {
-      // An Undo brought an earlier change back; clear it before planning on top of it.
-      await this.putBackNow();
-    }
-    snap = AddOnLogic.snapshot(this.session);
+    if (this.failure?.key === key) return this.report(snap);
+    this.failure = null;
+    if (this.unrestored && !(await this.restoreLedger(this.unrestored))) return this.report(snap);
+    // An Undo brought an earlier change back; clear it before planning on top of it.
+    if (!this.applied && this.leftover) await this.putBackNow();
+    const old = this.applied?.ledger ?? null;
+    await AddOnLogic.refresh(this.session);
+    snap = AddOnLogic.original(AddOnLogic.snapshot(this.session), old);
     const plan = AddOnLogic.plan(snap, this.mode, this.dimDb);
-    if (!AddOnLogic.isEmpty(plan)) {
-      const ledger = await AddOnLogic.apply(this.session, plan, this.mode === 'sif' ? 'Solo in Front' : 'Solo FX');
-      this.applied = { key, ledger, snap, plan };
-      await this.write('state', 'ledger', ledger);
+    if (AddOnLogic.isEmpty(plan)) {
+      this.applied = null;
+      if (old) {
+        this.lastLedger = old;
+        if (!(await this.restoreLedger(old))) return this.report(snap);
+      }
+      return this.report(snap, plan);
+    }
+    // Saved before the first write, so nothing that fails part way is ever unrecorded.
+    const ledger = AddOnLogic.ledgerFor(this.session, plan, old);
+    const both = old ? AddOnLogic.union(old, ledger) : ledger;
+    await this.write('state', 'ledger', both);
+    try {
+      const name = this.mode === 'sif' ? 'Solo in Front' : 'Solo FX';
+      const { refused, failed } = await AddOnLogic.apply(this.session, plan, name, ledger, snap, old);
+      // Anything that did not go back stays in the ledger, and is tried again with the next restore.
+      const kept = failed.length ? both : ledger;
+      this.applied = { key, ledger: kept, snap, plan, refused };
+      await this.write('state', 'ledger', kept);
+    } catch (e) {
+      // LUNA's abort does not take back what was already written (measured live).
+      this.applied = null;
+      this.failure = { key, message: e.message };
+      await this.restoreLedger(both);
     }
     this.report(snap, plan);
   }
 
+  /** Put a ledger back. False when something would not go back: it stays saved and is retried. */
+  async restoreLedger(ledger) {
+    const failed = await AddOnLogic.restore(this.session, ledger).catch((e) => [e.message]);
+    this.unrestored = failed.length ? ledger : null;
+    this.unrestoredWhy = failed.join('; ');
+    if (failed.length === 0) await this.write('state', 'ledger', null);
+    return failed.length === 0;
+  }
+
   report(snap, plan) {
-    this.status = AddOnLogic.describe(snap, this.mode, plan ?? AddOnLogic.plan(snap, this.mode, this.dimDb));
+    this.status = AddOnLogic.describe(snap, this.mode, plan ?? AddOnLogic.plan(snap, this.mode, this.dimDb), this.applied?.refused);
+    if (this.applied?.refused.length) {
+      const name = (id) => snap.find((c) => c.id === id)?.name ?? id;
+      this.status += ` · LUNA refused: ${this.applied.refused.map(name).join(', ')}`;
+    }
+    if (this.failure) this.status = `LUNA refused the change, so this is LUNA's normal solo (${this.failure.message})`;
+    if (this.unrestored) this.status = `Not put back yet: ${this.unrestoredWhy}. Change a solo to try again.`;
     if (this.leftover) this.status = 'Undo brought back a solo change. Put it back to restore your mix.';
     this.onState(this);
   }
@@ -533,9 +652,8 @@ class SoloModes {
     this.channelReleases = [];
     await this.queue;
     if (this.applied) {
-      await AddOnLogic.restore(this.session, this.applied.ledger);
+      await this.restoreLedger(this.applied.ledger);
       this.applied = null;
-      await this.write('state', 'ledger', null);
     }
   }
 }
