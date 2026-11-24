@@ -1,8 +1,10 @@
 # A Better Solo
 
-A LUNA Add On that changes how LUNA's own solo buttons work. Open it from
-**Add Ons > Windows > A Better Solo** (it can also move into the browser panel) and pick a mode.
-The mode stays in effect after you close the window; choose **Normal** to turn it off.
+Changes how LUNA's own solo buttons work. Solo FX plays an effects bus wet only, even for sources
+that reach it through a sub. Solo in Front dims the rest of the mix instead of muting it.
+
+Open it from **Add Ons > Windows > A Better Solo** (it can also move into the browser panel) and
+pick a mode. The mode stays in effect after you close the window; choose **Normal** to turn it off.
 
 <img src="screenshots/solo-fx.png" width="300" alt="A Better Solo in Solo FX mode: VERB soloed, playing wet only, with DRUM KIT's dry output off">
 <img src="screenshots/solo-in-front.png" width="300" alt="A Better Solo in Solo in Front mode: the Dim dial at −20 dB, three channels dimmed">
