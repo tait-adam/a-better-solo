@@ -25,7 +25,6 @@
     #dimval { font: 600 15px Menlo, monospace; color: var(--accent); min-width: 64px; }
     .dial.disabled + #dimval { color: #666; }
     #state { color: #bbb; line-height: 1.4; min-height: 2.8em; }
-    #putback { align-self: flex-start; font: inherit; background: var(--accent); color: #000; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
     #session { margin-top: auto; color: #666; font-size: 11px; }
   </style>
 </head>
@@ -51,7 +50,6 @@
     <div id="dimval">−20 dB</div>
   </div>
   <div id="state"></div>
-  <button id="putback" hidden>Put back</button>
   <div id="session">connecting...</div>
   <script src="vendor/luna.global.js"></script>
   <script src="logic.js"></script>

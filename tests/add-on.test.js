@@ -281,7 +281,7 @@ describe('safety', () => {
     await c.stop();
   });
 
-  it('offers Put back when an Undo brings a restored change back', async () => {
+  it("leaves the user's own edits alone once a solo change is restored", async () => {
     const { engine, session, bus } = await connected();
     const c = new SoloModes(session);
     await c.start();
@@ -289,21 +289,33 @@ describe('safety', () => {
     await ctlOf(bus('VERB'), 'solo').real.set(true);
     await engine.settled();
     await c.schedule();
-    const ledger = c.applied.ledger;
+    await c.setMode('normal');
     await ctlOf(bus('VERB'), 'solo').real.set(false);
     await engine.settled();
     await c.schedule();
-    // What the user's Undo of "A Better Solo: restore" does: the solo change is back.
+    expect(mains(bus('DK'))).toHaveLength(1);
+    // The user's own edits to what Solo FX had changed. LUNA's undo position moves with them.
     await ctlOf(bus('DK'), 'solo_safe').real.set(true);
     await bus('DK').main.unassign();
+    engine.setValue('/sessions/abc', 'undo_uid', 'user-edit');
     await engine.settled();
-    expect(logic.leftovers(session, ledger)).toBe(true);
-    c.leftover = logic.leftovers(session, c.lastLedger);
-    await c.putBack();
+    await new Promise((r) => setTimeout(r, 400));
+    await ctlOf(bus('VERB'), 'solo').real.set(true);
     await engine.settled();
-    expect(logic.leftovers(session, ledger)).toBe(false);
-    expect(c.leftover).toBe(false);
+    await c.schedule();
+    expect(ctlOf(bus('DK'), 'solo_safe').on).toBe(true);
+    expect(mains(bus('DK'))).toEqual([]);
+    expect(c.status).toBe("LUNA's normal solo");
     await c.stop();
+  });
+
+  it('reads the routing back from LUNA before restoring it', async () => {
+    const { engine, session, bus } = await connected();
+    const ledger = logic.ledgerFor(session, { safe: [], cut: [{ id: 'DK', busUids: [...logic.snapshot(session).find((x) => x.id === 'DK').mains] }], trims: [] });
+    const path = `${bus('DK').path}/outputs/main`;
+    const before = engine.requests.length;
+    await logic.restore(session, ledger);
+    expect(engine.requests.slice(before).some((r) => r.path.split('?')[0] === path)).toBe(true);
   });
 
   it('puts one page in charge', () => {

@@ -45,8 +45,8 @@ It then appears under **Add Ons > Windows > A Better Solo**.
   Changing solos changes only what differs. The Add On never presses Undo itself.
 - If LUNA refuses a change to a channel, that channel is left to LUNA's own solo and the window
   names it.
-- If you press Undo on an "A Better Solo: restore" entry, the solo change comes back. The window
-  then shows **Put back**, which restores your mix again.
+- If you press Undo on an "A Better Solo: restore" entry, the solo change comes back.
+  Redo it to restore your mix.
 - Only one copy acts at a time. If A Better Solo is open twice (a window and a browser panel),
   the first one opened is in charge and the other says so.
 - The mode, the dim and a record of what's currently changed are saved in the session. Closing the

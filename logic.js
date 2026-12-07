@@ -400,29 +400,13 @@ const AddOnLogic = {
       }
       for (const cut of ledger.cut) {
         await attempt(cut.id, async (c) => {
+          await c.main.reload();
           const have = new Set((c.main.assignments.value ?? []).map((a) => a.value));
           for (const bus of cut.busUids) if (!have.has(bus) && byId.has(bus)) await c.main.assign(bus);
         });
       }
     });
     return failed;
-  },
-
-  /** True while any change in `ledger` is still in the session (an Undo can bring one back). */
-  leftovers(session, ledger) {
-    if (!ledger) return false;
-    const byId = new Map(AddOnLogic.channels(session).map((c) => [c.id, c]));
-    if (ledger.safe.some((id) => byId.get(id) && ctl(byId.get(id), 'solo_safe')?.on)) return true;
-    if (ledger.cut.some((cut) => {
-      const c = byId.get(cut.id);
-      if (!c) return false;
-      const have = new Set((c.main.assignments.value ?? []).map((a) => a.value));
-      return cut.busUids.some((b) => byId.has(b) && !have.has(b));
-    })) return true;
-    return ledger.trims.some((t) => {
-      const left = byId.get(t.id) && trimControls(byId.get(t.id))[0];
-      return left && t.left !== null && Math.abs(left.normalized.value - t.left) > 1e-6;
-    });
   },
 
   // ---------------------------------------------------------------- one page in charge
@@ -451,8 +435,6 @@ class SoloModes {
     this.mode = 'normal';
     this.dimDb = DIM_DEFAULT;
     this.applied = null; // { key, ledger, snap, plan }
-    this.lastLedger = null; // the last restored change, to notice an Undo bringing it back
-    this.leftover = false;
     this.failure = null; // { key, message }: this solo set was refused; not retried until it changes
     this.status = '';
     this.queue = Promise.resolve();
@@ -462,7 +444,6 @@ class SoloModes {
     this.releases = [];
     this.channelReleases = [];
     this.store = session.storage.context(STORE);
-    this.undoUid = session.property('undo_uid');
   }
 
   async start() {
@@ -477,7 +458,6 @@ class SoloModes {
     this.watchChannels();
     this.releases.push(this.session.tracks.onChange(() => this.watchChannels()));
     this.releases.push(this.session.buses.onChange(() => this.watchChannels()));
-    this.releases.push(this.undoUid.onChange(() => this.onUndoMoved()));
     await this.schedule();
   }
 
@@ -556,18 +536,13 @@ class SoloModes {
     if (this.failure?.key === key) return this.report(snap);
     this.failure = null;
     if (this.unrestored && !(await this.restoreLedger(this.unrestored))) return this.report(snap);
-    // An Undo brought an earlier change back; clear it before planning on top of it.
-    if (!this.applied && this.leftover) await this.putBackNow();
     const old = this.applied?.ledger ?? null;
     await AddOnLogic.refresh(this.session);
     snap = AddOnLogic.original(AddOnLogic.snapshot(this.session), old);
     const plan = AddOnLogic.plan(snap, this.mode, this.dimDb);
     if (AddOnLogic.isEmpty(plan)) {
       this.applied = null;
-      if (old) {
-        this.lastLedger = old;
-        if (!(await this.restoreLedger(old))) return this.report(snap);
-      }
+      if (old && !(await this.restoreLedger(old))) return this.report(snap);
       return this.report(snap, plan);
     }
     // Saved before the first write, so nothing that fails part way is ever unrecorded.
@@ -607,41 +582,7 @@ class SoloModes {
     }
     if (this.failure) this.status = `LUNA refused the change, so this is LUNA's normal solo (${this.failure.message})`;
     if (this.unrestored) this.status = `Not put back yet: ${this.unrestoredWhy}. Change a solo to try again.`;
-    if (this.leftover) this.status = 'Undo brought back a solo change. Put it back to restore your mix.';
     this.onState(this);
-  }
-
-  /**
-   * LUNA's undo position moved. The Add On never undoes anything itself; it only notices when
-   * the user's Undo brought a restored solo change back, and offers to put it back.
-   */
-  onUndoMoved() {
-    if (this.busy || this.applied || this.stopped) return;
-    setTimeout(() => {
-      if (this.busy || this.applied || this.stopped) return;
-      const was = this.leftover;
-      this.leftover = AddOnLogic.leftovers(this.session, this.lastLedger);
-      if (was !== this.leftover) this.report(AddOnLogic.snapshot(this.session));
-    }, 300);
-  }
-
-  async putBackNow() {
-    if (this.lastLedger) await AddOnLogic.restore(this.session, this.lastLedger);
-    this.leftover = false;
-  }
-
-  /** The "Put back" button. */
-  putBack() {
-    this.queue = this.queue.then(async () => {
-      this.busy = true;
-      try {
-        await this.putBackNow();
-      } finally {
-        this.busy = false;
-      }
-      this.report(AddOnLogic.snapshot(this.session));
-    });
-    return this.queue;
   }
 
   /** Put the session back and stop watching. */

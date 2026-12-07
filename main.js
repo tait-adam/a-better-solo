@@ -101,7 +101,6 @@ function paint(c) {
   if (!dial.dragging) dial.pos = AddOnLogic.dimToKnob(c.dimDb);
   paintDial();
   $('state').textContent = c.status;
-  $('putback').hidden = !c.leftover;
 }
 
 // ---------------------------------------------------------------- one page in charge
@@ -152,7 +151,6 @@ async function bindSession() {
   $('mode').disabled = true;
   dial.enabled = false;
   paintDial();
-  $('putback').hidden = true;
   if (!session) {
     $('session').textContent = 'no session open';
     $('state').textContent = '';
@@ -173,7 +171,6 @@ async function bindSession() {
 }
 
 $('mode').onchange = () => controller?.setMode($('mode').value);
-$('putback').onclick = () => controller?.putBack();
 
 // Closing the window puts the session back. If the page dies first, the ledger saved in the
 // session puts it back the next time A Better Solo opens.
